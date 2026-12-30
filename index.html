@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jaley Klate</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,sans-serif;background:#0d5c46;color:#fff}
+  body{display:flex;flex-direction:column}
+  header{padding:calc(env(safe-area-inset-top) + 10px) 12px 10px}
+  h1{margin:0 0 8px;font-size:22px}
+  form{display:flex;gap:6px}
+  input{flex:1;min-width:0;font-size:16px;padding:10px;border:0;border-radius:8px}
+  button{font-size:15px;font-weight:700;border:0;border-radius:8px;padding:10px;background:#ffd23f;color:#14231d}
+  #map{flex:1;color:#14231d}
+  nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px 10px calc(env(safe-area-inset-bottom) + 10px)}
+  .pin{font-size:28px;line-height:32px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>Jaley Klate</h1>
+  <form id="cari">
+    <input id="destinasi" placeholder="Nak pergi mana?" aria-label="Destinasi">
+    <button name="app" value="waze">Waze</button>
+    <button name="app" value="google">Google</button>
+  </form>
+</header>
+<div id="map"></div>
+<nav id="lapor">
+  <button data-jenis="jem">🚗 Jem</button>
+  <button data-jenis="accident">💥 Accident</button>
+  <button data-jenis="polis">👮 Polis</button>
+  <button data-jenis="lubang">🕳️ Lubang</button>
+</nav>
+<script>
+const IKON = {jem:'🚗', accident:'💥', polis:'👮', lubang:'🕳️'};
+const HAYAT = 2 * 60 * 60 * 1000; // report hilang lepas 2 jam
+
+const map = L.map('map').setView([6.1254, 102.2381], 12); // Kota Bharu
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let saya = null, titikSaya = null;
+map.locate({watch: true, enableHighAccuracy: true});
+map.on('locationfound', e => {
+  if (!saya) map.setView(e.latlng, 15);
+  saya = e.latlng;
+  if (titikSaya) titikSaya.setLatLng(saya);
+  else titikSaya = L.circleMarker(saya, {radius: 9, color: '#fff', fillColor: '#1a73e8', fillOpacity: 1}).addTo(map);
+});
+
+let reports = [];
+try { reports = JSON.parse(localStorage.getItem('reports')) || []; } catch (e) {}
+const lapisan = L.layerGroup().addTo(map);
+
+function simpan() {
+  try { localStorage.setItem('reports', JSON.stringify(reports)); } catch (e) {}
+}
+
+function lukis() {
+  reports = reports.filter(r => Date.now() - r.masa < HAYAT);
+  lapisan.clearLayers();
+  reports.forEach(r => {
+    const minit = Math.floor((Date.now() - r.masa) / 60000);
+    const kotak = document.createElement('div');
+    kotak.innerHTML = `<p><b>${r.jenis}</b>, ${minit} minit lepas</p><button>Masih ada</button> <button>Dah takde</button>`;
+    const [ada, takde] = kotak.querySelectorAll('button');
+    ada.onclick = () => { r.masa = Date.now(); simpan(); lukis(); };
+    takde.onclick = () => { reports = reports.filter(x => x !== r); simpan(); lukis(); };
+    L.marker([r.lat, r.lng], {icon: L.divIcon({html: IKON[r.jenis], className: 'pin', iconSize: [32, 32]})})
+      .bindPopup(kotak).addTo(lapisan);
+  });
+  simpan();
+}
+
+document.querySelectorAll('#lapor button').forEach(b => b.onclick = () => {
+  const p = saya || map.getCenter(); // tanpa GPS, guna tengah peta
+  reports.push({jenis: b.dataset.jenis, lat: p.lat, lng: p.lng, masa: Date.now()});
+  lukis();
+});
+
+document.getElementById('cari').onsubmit = e => {
+  e.preventDefault();
+  const q = encodeURIComponent(document.getElementById('destinasi').value.trim());
+  if (!q) return;
+  const google = e.submitter && e.submitter.value === 'google';
+  location.href = google
+    ? 'https://www.google.com/maps/dir/?api=1&destination=' + q
+    : 'https://waze.com/ul?q=' + q + '&navigate=yes';
+};
+
+lukis();
+setInterval(lukis, 60000);
+</script>
+</body>
+</html>
