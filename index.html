@@ -57,34 +57,58 @@ map.on('locationfound', e => {
   else titikSaya = L.circleMarker(saya, {radius: 9, color: '#fff', fillColor: '#1a73e8', fillOpacity: 1}).addTo(map);
 });
 
-let reports = [];
-try { reports = JSON.parse(localStorage.getItem('reports')) || []; } catch (e) {}
+const DB = 'https://bvaesiuqwndfoypwearf.supabase.co/rest/v1/';
+const KUNCI_DB = 'sb_publishable_S4Jilnm9YS7fcWK1_ZxVdw_7SSx17pF';
 const lapisan = L.layerGroup().addTo(map);
 
-function simpan() {
-  try { localStorage.setItem('reports', JSON.stringify(reports)); } catch (e) {}
-}
-
-function lukis() {
-  reports = reports.filter(r => Date.now() - r.masa < HAYAT);
-  lapisan.clearLayers();
-  reports.forEach(r => {
-    const minit = Math.floor((Date.now() - r.masa) / 60000);
-    const kotak = document.createElement('div');
-    kotak.innerHTML = `<p><b>${r.jenis}</b>, ${minit} minit lepas</p><button>Masih ada</button> <button>Dah takde</button>`;
-    const [ada, takde] = kotak.querySelectorAll('button');
-    ada.onclick = () => { r.masa = Date.now(); simpan(); lukis(); };
-    takde.onclick = () => { reports = reports.filter(x => x !== r); simpan(); lukis(); };
-    L.marker([r.lat, r.lng], {icon: L.divIcon({html: IKON[r.jenis], className: 'pin', iconSize: [32, 32]})})
-      .bindPopup(kotak).addTo(lapisan);
+async function db(laluanDb, isi) {
+  const r = await fetch(DB + laluanDb, {
+    method: isi ? 'POST' : 'GET',
+    headers: {apikey: KUNCI_DB, 'Content-Type': 'application/json'},
+    body: isi ? JSON.stringify(isi) : undefined
   });
-  simpan();
+  if (!r.ok) throw new Error(r.status);
+  return isi ? null : r.json();
 }
 
-document.querySelectorAll('#lapor button').forEach(b => b.onclick = () => {
-  const p = saya || map.getCenter(); // tanpa GPS, guna tengah peta
-  reports.push({jenis: b.dataset.jenis, lat: p.lat, lng: p.lng, masa: Date.now()});
-  lukis();
+function mesej(t) {
+  L.popup().setLatLng(map.getCenter()).setContent(t).openOn(map);
+}
+
+async function muat() {
+  try {
+    const reports = await db('reports?select=id,jenis,lat,lng,masa&order=masa.desc&limit=200');
+    lapisan.clearLayers();
+    reports.forEach(r => {
+      const minit = Math.max(0, Math.floor((Date.now() - Date.parse(r.masa)) / 60000));
+      const kotak = document.createElement('div');
+      kotak.innerHTML = `<p><b>${r.jenis}</b>, ${minit} minit lepas</p><button>Masih ada</button> <button>Dah takde</button>`;
+      const [ada, takde] = kotak.querySelectorAll('button');
+      const hantar = async nama => {
+        try { await db('rpc/' + nama, {rid: r.id}); map.closePopup(); muat(); }
+        catch (e) { mesej('Tak dapat hantar. Cuba lagi.'); }
+      };
+      ada.onclick = () => hantar('sahkan');
+      takde.onclick = () => { takde.disabled = true; hantar('tolak'); };
+      L.marker([r.lat, r.lng], {icon: L.divIcon({html: IKON[r.jenis], className: 'pin', iconSize: [32, 32]})})
+        .bindPopup(kotak).addTo(lapisan);
+    });
+  } catch (e) {
+    console.error('muat report', e);
+  }
+}
+
+document.querySelectorAll('#lapor button').forEach(b => b.onclick = async () => {
+  if (!saya) return mesej('GPS belum dapat, report tak dihantar.');
+  b.disabled = true;
+  try {
+    await db('reports', {jenis: b.dataset.jenis, lat: saya.lat, lng: saya.lng});
+    mesej('Report dihantar. Orang lain boleh nampak.');
+    muat();
+  } catch (e) {
+    mesej('Report tak berjaya dihantar.');
+  }
+  setTimeout(() => { b.disabled = false; }, 15000);
 });
 
 const panel = document.getElementById('arahan');
@@ -257,8 +281,8 @@ document.getElementById('cari').onsubmit = e => {
     : 'https://waze.com/ul?q=' + q + '&navigate=yes';
 };
 
-lukis();
-setInterval(lukis, 60000);
+muat();
+setInterval(muat, 30000);
 </script>
 </body>
 </html>
