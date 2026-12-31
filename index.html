@@ -16,6 +16,9 @@
   button{font-size:15px;font-weight:700;border:0;border-radius:8px;padding:10px;background:#ffd23f;color:#14231d}
   #map{flex:1;color:#14231d}
   nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:10px 10px calc(env(safe-area-inset-bottom) + 10px)}
+  button{touch-action:manipulation}
+  body{touch-action:manipulation}
+  #nota{font-size:12px;text-align:center;padding:8px 10px 0}
   .pin{font-size:28px;line-height:32px;text-align:center}
 </style>
 </head>
@@ -31,6 +34,7 @@
 </header>
 <div id="arahan" role="status" hidden style="background:#fff;color:#14231d;padding:10px 12px;font-weight:700"></div>
 <div id="map"></div>
+<div id="nota">Bila kau report, lokasi kau masa tu boleh dilihat semua pengguna.</div>
 <nav id="lapor">
   <button data-jenis="jem">🚗 Jem</button>
   <button data-jenis="accident">💥 Accident</button>
@@ -67,7 +71,7 @@ async function db(laluanDb, isi) {
     headers: {apikey: KUNCI_DB, 'Content-Type': 'application/json'},
     body: isi ? JSON.stringify(isi) : undefined
   });
-  if (!r.ok) throw new Error(r.status);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.status);
   return isi ? null : r.json();
 }
 
@@ -79,7 +83,11 @@ async function muat() {
   try {
     const reports = await db('reports?select=id,jenis,lat,lng,masa&order=masa.desc&limit=200');
     lapisan.clearLayers();
+    const dilukis = [];
     reports.forEach(r => {
+      // report berdekatan dijarakkan supaya ikon tak bertindih
+      const n = dilukis.filter(x => map.distance([x.lat, x.lng], [r.lat, r.lng]) < 40).length;
+      dilukis.push(r);
       const minit = Math.max(0, Math.floor((Date.now() - Date.parse(r.masa)) / 60000));
       const kotak = document.createElement('div');
       kotak.innerHTML = `<p><b>${r.jenis}</b>, ${minit} minit lepas</p><button>Masih ada</button> <button>Dah takde</button>`;
@@ -90,7 +98,7 @@ async function muat() {
       };
       ada.onclick = () => hantar('sahkan');
       takde.onclick = () => { takde.disabled = true; hantar('tolak'); };
-      L.marker([r.lat, r.lng], {icon: L.divIcon({html: IKON[r.jenis], className: 'pin', iconSize: [32, 32]})})
+      L.marker([r.lat, r.lng], {icon: L.divIcon({html: IKON[r.jenis], className: 'pin', iconSize: [32, 32], iconAnchor: [16 - (n % 4) * 34, 16 + Math.floor(n / 4) * 34], popupAnchor: [(n % 4) * 34, -16 - Math.floor(n / 4) * 34]})})
         .bindPopup(kotak).addTo(lapisan);
     });
   } catch (e) {
@@ -106,7 +114,9 @@ document.querySelectorAll('#lapor button').forEach(b => b.onclick = async () => 
     mesej('Report dihantar. Orang lain boleh nampak.');
     muat();
   } catch (e) {
-    mesej('Report tak berjaya dihantar.');
+    mesej(e.message.includes('dah ada') ? 'Report ni dah ada kat sini.'
+      : e.message.includes('terlalu banyak') ? 'Terlalu banyak report. Cuba sekejap lagi.'
+      : 'Report tak berjaya dihantar. Semak internet.');
   }
   setTimeout(() => { b.disabled = false; }, 15000);
 });
