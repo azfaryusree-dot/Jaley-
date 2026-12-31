@@ -24,10 +24,12 @@
   <h1>Jaley Klate</h1>
   <form id="cari">
     <input id="destinasi" placeholder="Nak pergi mana?" aria-label="Destinasi">
+    <button name="app" value="jalan">Jalan</button>
     <button name="app" value="waze">Waze</button>
     <button name="app" value="google">Google</button>
   </form>
 </header>
+<div id="arahan" role="status" hidden style="background:#fff;color:#14231d;padding:10px 12px;font-weight:700"></div>
 <div id="map"></div>
 <nav id="lapor">
   <button data-jenis="jem">🚗 Jem</button>
@@ -50,6 +52,7 @@ map.locate({watch: true, enableHighAccuracy: true});
 map.on('locationfound', e => {
   if (!saya) map.setView(e.latlng, 15);
   saya = e.latlng;
+  ikut();
   if (titikSaya) titikSaya.setLatLng(saya);
   else titikSaya = L.circleMarker(saya, {radius: 9, color: '#fff', fillColor: '#1a73e8', fillOpacity: 1}).addTo(map);
 });
@@ -84,10 +87,66 @@ document.querySelectorAll('#lapor button').forEach(b => b.onclick = () => {
   lukis();
 });
 
+const panel = document.getElementById('arahan');
+let garis = null, langkah = [], disebut = -1;
+
+function papar(t) { panel.hidden = false; panel.textContent = t; }
+
+function sebut(t) {
+  if (!window.speechSynthesis) return;
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = 'ms-MY';
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+function ayat(s) {
+  const m = s.maneuver, arah = m.modifier || '';
+  let t = 'Terus';
+  if (m.type === 'arrive') return 'Sampai destinasi';
+  if (m.type === 'roundabout' || m.type === 'rotary') t = 'Masuk bulatan, keluar simpang ' + (m.exit || '');
+  else if (arah === 'uturn') t = 'Buat pusingan U';
+  else if (arah.includes('left')) t = 'Belok kiri';
+  else if (arah.includes('right')) t = 'Belok kanan';
+  return s.name ? t + ' ke ' + s.name : t;
+}
+
+function ikut() {
+  if (!langkah.length || !saya) return;
+  const s = langkah[0];
+  const titik = L.latLng(s.maneuver.location[1], s.maneuver.location[0]);
+  const jarak = Math.round(saya.distanceTo(titik));
+  papar((jarak < 1000 ? jarak + ' m' : (jarak / 1000).toFixed(1) + ' km') + ': ' + ayat(s));
+  if (jarak < 200 && disebut !== langkah.length) { disebut = langkah.length; sebut(ayat(s)); }
+  map.panTo(saya);
+  if (jarak < 30) langkah.shift();
+}
+
+async function jalan(q) {
+  if (!saya) return papar('Lokasi belum dapat. Benarkan GPS dulu.');
+  sebut('Cari laluan');
+  papar('Cari laluan...');
+  try {
+    const tempat = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=my&q=' + q)).json();
+    if (!tempat.length) return papar('Tempat tak jumpa. Cuba nama lain.');
+    const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${saya.lng},${saya.lat};${tempat[0].lon},${tempat[0].lat}?overview=full&geometries=geojson&steps=true`)).json();
+    const r = d.routes[0];
+    if (garis) garis.remove();
+    garis = L.geoJSON(r.geometry, {style: {color: '#1a73e8', weight: 6}}).addTo(map);
+    map.fitBounds(garis.getBounds(), {padding: [30, 30]});
+    langkah = r.legs[0].steps.slice(1);
+    disebut = -1;
+    papar(`${(r.distance / 1000).toFixed(1)} km, lebih kurang ${Math.round(r.duration / 60)} minit`);
+  } catch (e) {
+    papar('Tak dapat cari laluan. Cuba lagi.');
+  }
+}
+
 document.getElementById('cari').onsubmit = e => {
   e.preventDefault();
   const q = encodeURIComponent(document.getElementById('destinasi').value.trim());
   if (!q) return;
+  if (!e.submitter || e.submitter.value === 'jalan') return jalan(q);
   const google = e.submitter && e.submitter.value === 'google';
   location.href = google
     ? 'https://www.google.com/maps/dir/?api=1&destination=' + q
