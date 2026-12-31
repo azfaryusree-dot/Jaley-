@@ -118,7 +118,7 @@ function ikut() {
   const jarak = Math.round(saya.distanceTo(titik));
   papar((jarak < 1000 ? jarak + ' m' : (jarak / 1000).toFixed(1) + ' km') + ': ' + ayat(s));
   if (jarak < 200 && disebut !== langkah.length) { disebut = langkah.length; sebut(ayat(s)); }
-  map.panTo(saya);
+  map.setView(saya, 17);
   if (jarak < 30) langkah.shift();
 }
 
