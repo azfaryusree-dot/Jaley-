@@ -88,9 +88,23 @@ document.querySelectorAll('#lapor button').forEach(b => b.onclick = () => {
 });
 
 const panel = document.getElementById('arahan');
-let garis = null, langkah = [], disebut = -1;
+const teks = document.createElement('div'), alat = document.createElement('div');
+alat.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';
+panel.append(teks, alat);
 
-function papar(t) { panel.hidden = false; panel.textContent = t; }
+let garis = null, titik = [], langkah = [], tujuan = null, disebut = null;
+let posisi = 0, tersasar = 0, masaCari = 0, nombor = 0, mengekor = true, kunci = null;
+
+function butang(nama, buat) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = nama;
+  b.style.marginTop = '6px';
+  b.onclick = buat;
+  alat.append(b);
+}
+
+function papar(t) { panel.hidden = false; teks.textContent = t; }
 
 function sebut(t) {
   if (!window.speechSynthesis) return;
@@ -111,34 +125,124 @@ function ayat(s) {
   return s.name ? t + ' ke ' + s.name : t;
 }
 
+// skrin kekal hidup masa navigasi
+async function jagaSkrin() {
+  try {
+    if (navigator.wakeLock && (!kunci || kunci.released)) kunci = await navigator.wakeLock.request('screen');
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && tujuan) jagaSkrin();
+});
+
+function berhenti() {
+  nombor++;
+  if (garis) garis.remove();
+  garis = tujuan = null;
+  titik = []; langkah = [];
+  alat.textContent = '';
+  panel.hidden = true;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (kunci) kunci.release().catch(() => {});
+}
+
+map.on('dragstart', () => { mengekor = false; });
+map.on('locationerror', e => {
+  if (e.code === 1) papar('Lokasi disekat. Benarkan Location untuk Safari dalam Settings fon.');
+  else if (!saya) papar('GPS belum dapat. Cuba kat kawasan terbuka.');
+});
+
+// jarak (meter) dari p ke garisan a-b
+function jarakGaris(p, a, b) {
+  const k = Math.cos(p.lat * Math.PI / 180);
+  const ax = (a[0] - p.lng) * k, ay = a[1] - p.lat;
+  const dx = (b[0] - a[0]) * k, dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(ax + t * dx, ay + t * dy) * 111320;
+}
+
 function ikut() {
-  if (!langkah.length || !saya) return;
+  if (!tujuan || !titik.length || !saya) return;
+  let dekat = Infinity, i = posisi;
+  for (let n = posisi; n < titik.length - 1; n++) {
+    const j = jarakGaris(saya, titik[n], titik[n + 1]);
+    if (j < dekat) { dekat = j; i = n; }
+  }
+  if (mengekor) map.setView(saya, 17);
+  tersasar = dekat > 60 ? tersasar + 1 : 0;
+  if (tersasar >= 3 && Date.now() - masaCari > 15000) {
+    sebut('Cari laluan baru');
+    return laluan();
+  }
+  if (dekat <= 60) posisi = i;
+  while (langkah.length > 1 && langkah[0].idx <= posisi) langkah.shift();
   const s = langkah[0];
-  const titik = L.latLng(s.maneuver.location[1], s.maneuver.location[0]);
-  const jarak = Math.round(saya.distanceTo(titik));
+  if (!s) return;
+  const jarak = Math.round(saya.distanceTo([s.maneuver.location[1], s.maneuver.location[0]]));
+  if (s.maneuver.type === 'arrive' && jarak < 30) {
+    sebut('Sampai destinasi');
+    berhenti();
+    return papar('Sampai destinasi');
+  }
   papar((jarak < 1000 ? jarak + ' m' : (jarak / 1000).toFixed(1) + ' km') + ': ' + ayat(s));
-  if (jarak < 200 && disebut !== langkah.length) { disebut = langkah.length; sebut(ayat(s)); }
-  map.setView(saya, 17);
-  if (jarak < 30) langkah.shift();
+  if (jarak < 200 && disebut !== s) { disebut = s; sebut(ayat(s)); }
+}
+
+async function laluan() {
+  const id = ++nombor;
+  masaCari = Date.now();
+  try {
+    const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${saya.lng},${saya.lat};${tujuan.lon},${tujuan.lat}?overview=full&geometries=geojson&steps=true`)).json();
+    if (id !== nombor) return;
+    const r = d.routes[0];
+    titik = r.geometry.coordinates;
+    let n = 0;
+    langkah = r.legs[0].steps.slice(1).map(s => {
+      const [x, y] = s.maneuver.location;
+      let terbaik = n, min = Infinity;
+      for (let k = n; k < titik.length; k++) {
+        const j = Math.hypot(titik[k][0] - x, titik[k][1] - y);
+        if (j < min) { min = j; terbaik = k; }
+      }
+      s.idx = n = terbaik;
+      return s;
+    });
+    posisi = tersasar = 0;
+    disebut = null;
+    if (garis) garis.remove();
+    garis = L.geoJSON(r.geometry, {style: {color: '#1a73e8', weight: 6}}).addTo(map);
+    papar(`${(r.distance / 1000).toFixed(1)} km, lebih kurang ${Math.round(r.duration / 60)} minit`);
+  } catch (e) {
+    if (id === nombor) papar('Tak dapat cari laluan. Semak internet, lepas tu cuba lagi.');
+  }
+}
+
+function mula(tempat) {
+  tujuan = tempat;
+  mengekor = true;
+  alat.textContent = '';
+  butang('Stop', berhenti);
+  butang('Pusat', () => { mengekor = true; if (saya) map.setView(saya, 17); });
+  papar('Cari laluan...');
+  sebut('Cari laluan');
+  jagaSkrin();
+  laluan();
 }
 
 async function jalan(q) {
   if (!saya) return papar('Lokasi belum dapat. Benarkan GPS dulu.');
-  sebut('Cari laluan');
-  papar('Cari laluan...');
+  berhenti();
+  const id = nombor;
+  papar('Cari tempat...');
   try {
-    const tempat = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=my&q=' + q)).json();
-    if (!tempat.length) return papar('Tempat tak jumpa. Cuba nama lain.');
-    const d = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${saya.lng},${saya.lat};${tempat[0].lon},${tempat[0].lat}?overview=full&geometries=geojson&steps=true`)).json();
-    const r = d.routes[0];
-    if (garis) garis.remove();
-    garis = L.geoJSON(r.geometry, {style: {color: '#1a73e8', weight: 6}}).addTo(map);
-    map.fitBounds(garis.getBounds(), {padding: [30, 30]});
-    langkah = r.legs[0].steps.slice(1);
-    disebut = -1;
-    papar(`${(r.distance / 1000).toFixed(1)} km, lebih kurang ${Math.round(r.duration / 60)} minit`);
+    const senarai = await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=my&q=' + q)).json();
+    if (id !== nombor) return;
+    if (!senarai.length) return papar('Tempat tak jumpa. Cuba nama lain.');
+    papar('Pilih tempat:');
+    senarai.forEach(t => butang(t.display_name.split(',').slice(0, 3).join(','), () => mula(t)));
+    butang('Batal', berhenti);
   } catch (e) {
-    papar('Tak dapat cari laluan. Cuba lagi.');
+    if (id === nombor) papar('Carian gagal. Cuba lagi.');
   }
 }
 
