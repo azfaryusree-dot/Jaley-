@@ -153,7 +153,27 @@ document.getElementById('pusat').onclick = () => {
 const panel = document.getElementById('arahan');
 const teks = document.createElement('div'), alat = document.createElement('div');
 alat.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px';
-panel.append(teks, alat);
+const ringkas = document.createElement('div');
+ringkas.style.cssText = 'font-size:20px;color:#ffd23f;margin-top:4px';
+panel.append(teks, ringkas, alat);
+let jumlah = null;
+
+// anggaran baki masa ikut baki jarak atas laluan
+function kiraMasa() {
+  if (!jumlah) return;
+  const panjang = n => map.distance([titik[n][1], titik[n][0]], [titik[n + 1][1], titik[n + 1][0]]);
+  let semua = 0, baki = 0;
+  for (let n = 0; n < titik.length - 1; n++) {
+    const d = panjang(n);
+    semua += d;
+    if (n >= posisi) baki += d;
+  }
+  const nisbah = semua ? baki / semua : 0;
+  const minit = Math.max(1, Math.round(jumlah.s * nisbah / 60));
+  const lama = minit < 60 ? minit + ' min' : Math.floor(minit / 60) + ' j ' + (minit % 60) + ' min';
+  const sampai = new Date(Date.now() + minit * 60000).toLocaleTimeString('ms-MY', {hour: 'numeric', minute: '2-digit'});
+  ringkas.textContent = `${lama} · ${(jumlah.m * nisbah / 1000).toFixed(1)} km · sampai ${sampai}`;
+}
 
 let garis = null, titik = [], langkah = [], tujuan = null, disebut = null;
 let posisi = 0, tersasar = 0, masaCari = 0, nombor = 0, mengekor = true, kunci = null;
@@ -204,6 +224,8 @@ function berhenti() {
   garis = tujuan = null;
   titik = []; langkah = [];
   alat.textContent = '';
+  ringkas.textContent = '';
+  jumlah = null;
   panel.hidden = true;
   if (window.speechSynthesis) speechSynthesis.cancel();
   if (kunci) kunci.release().catch(() => {});
@@ -238,6 +260,7 @@ function ikut() {
     return laluan();
   }
   if (dekat <= 60) posisi = i;
+  kiraMasa();
   while (langkah.length > 1 && langkah[0].idx <= posisi) langkah.shift();
   const s = langkah[0];
   if (!s) return;
@@ -274,7 +297,9 @@ async function laluan() {
     disebut = null;
     if (garis) garis.remove();
     garis = L.geoJSON(r.geometry, {style: {color: '#1a73e8', weight: 6}}).addTo(map);
-    papar(`${(r.distance / 1000).toFixed(1)} km, lebih kurang ${Math.round(r.duration / 60)} minit`);
+    jumlah = {m: r.distance, s: r.duration};
+    kiraMasa();
+    papar('Laluan siap');
   } catch (e) {
     if (id === nombor) papar('Tak dapat cari laluan. Semak internet, lepas tu cuba lagi.');
   }
